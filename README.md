@@ -214,10 +214,31 @@ full_zscores = df.with_columns([
 ### Rolling / Sliding Window Operations
 
 ```python
-# Rolling windows using expression API
+# Row-based rolling windows (count-based)
 rolling_stats = df.with_columns([
     col("price").rolling(20).agg(mean).alias("ma_20"),
     col("returns").rolling(20).agg(std).alias("vol_20")
+])
+
+# Time-based rolling windows (NEW!)
+time_rolling = df.with_columns([
+    # 5-minute rolling mean
+    col("price").rolling(period="5m", index_column="timestamp_ns").agg(mean).alias("ma_5m"),
+    # 1-hour rolling volatility
+    col("returns").rolling(period="1h", index_column="timestamp_ns").agg(std).alias("vol_1h"),
+    # 1-day rolling sum
+    col("volume").rolling(period="1d", index_column="timestamp_ns").agg(sum).alias("volume_1d")
+])
+
+# Mixed row-based and time-based windows
+mixed_windows = df.with_columns([
+    col("price").rolling(window_size=20).agg(mean).alias("ma_20_rows"),  # Last 20 rows
+    col("price").rolling(period="30m", index_column="timestamp_ns").agg(mean).alias("ma_30m")  # Last 30 minutes
+])
+
+# Time-based rolling with groups
+grouped_rolling = df.with_columns([
+    col("returns").rolling(period="10m", index_column="timestamp_ns").agg(std).over("symbol").alias("vol_10m_by_symbol")
 ])
 
 # As-of joins
@@ -362,9 +383,14 @@ df.filter(col("a") > 20)
 - **API Standardization**: Function-first pattern for all UDFs
 - **168/169 tests passing**: Comprehensive test coverage
 
+### ✅ Recently Completed (2025-08)
+- **Time-based Windows**: Full support for `period="5m"` syntax with `index_column`
+  - Supports all time units: seconds (s), minutes (m), hours (h), days (d), weeks (w)
+  - Works with grouping via `.over()` for partitioned time windows
+  - Can mix row-based and time-based windows in same pipeline
+
 ### 🚧 In Progress
 - **Streaming Optimizations**: Connect incremental analyzer to execution for O(n) rolling windows
-- **Time-based Windows**: Support for `window_period="30m"` syntax
 - **True Group-wise Operations**: Full per-group windowing in JIT
 
 ### 📋 Planned

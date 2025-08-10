@@ -218,9 +218,9 @@ def _execute_window_expr(data: dict[str, jnp.ndarray], expr: Union[RollingExpr, 
         # Create RollingAgg operation
         rolling_op = RollingAgg(
             window_size=expr.window_size,
-            window_period=None,
+            window_period=expr.period,
             by=expr._over_cols or [],
-            order_by=None,
+            order_by=expr.index_column,
             min_periods=expr.min_periods,
             center=expr.center,
             operations=[op_func]

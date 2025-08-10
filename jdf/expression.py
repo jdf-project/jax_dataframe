@@ -45,18 +45,39 @@ class Expr:
         return Alias(self, name)
     
     
-    def rolling(self, window_size: int, min_periods: int = 1, center: bool = False) -> 'RollingExpr':
+    def rolling(self, window_size: Optional[int] = None, period: Optional[str] = None, 
+                index_column: Optional[str] = None, min_periods: int = 1, 
+                center: bool = False) -> 'RollingExpr':
         """Create a rolling window over this expression.
         
         Args:
-            window_size: Size of the rolling window
+            window_size: Size of the rolling window (for row-based windows)
+            period: Time period for the window (e.g., "5m", "1h", "1d")
+            index_column: Column containing timestamps for time-based windows
             min_periods: Minimum number of values in window
             center: Whether to center the window
             
         Returns:
             RollingExpr that supports .agg() and .over()
+            
+        Examples:
+            # Row-based rolling
+            col("price").rolling(window_size=20).agg(mean)
+            
+            # Time-based rolling
+            col("price").rolling(period="5m", index_column="timestamp").agg(mean)
         """
-        return RollingExpr(self, window_size, min_periods, center)
+        # Validate parameters
+        if window_size is None and period is None:
+            raise ValueError("Either window_size or period must be specified")
+        if window_size is not None and period is not None:
+            raise ValueError("Cannot specify both window_size and period")
+        if period is not None and index_column is None:
+            raise ValueError("index_column must be specified when using period")
+            
+        return RollingExpr(self, window_size=window_size, period=period, 
+                          index_column=index_column, min_periods=min_periods, 
+                          center=center)
     
     def cum(self) -> 'CumulativeExpr':
         """Create a cumulative/expanding window over this expression.
@@ -145,7 +166,9 @@ def _ensure_expr(value: Union[Expr, Any]) -> Expr:
 class RollingExpr(Expr):
     """Expression representing a rolling window operation."""
     expr: Expr
-    window_size: int
+    window_size: Optional[int] = None  # For row-based windows
+    period: Optional[str] = None  # For time-based windows (e.g., "5m", "1h")
+    index_column: Optional[str] = None  # Column containing timestamps
     min_periods: int = 1
     center: bool = False
     _agg_func: Optional[Any] = None
@@ -164,6 +187,8 @@ class RollingExpr(Expr):
         new_expr = RollingExpr(
             expr=self.expr,
             window_size=self.window_size,
+            period=self.period,
+            index_column=self.index_column,
             min_periods=self.min_periods,
             center=self.center,
             _agg_func=func,
@@ -183,6 +208,8 @@ class RollingExpr(Expr):
         new_expr = RollingExpr(
             expr=self.expr,
             window_size=self.window_size,
+            period=self.period,
+            index_column=self.index_column,
             min_periods=self.min_periods,
             center=self.center,
             _agg_func=self._agg_func,
@@ -191,7 +218,12 @@ class RollingExpr(Expr):
         return new_expr
     
     def __repr__(self) -> str:
-        parts = [f"{self.expr}.rolling({self.window_size})"]
+        parts = [f"{self.expr}.rolling("]
+        if self.window_size is not None:
+            parts.append(f"{self.window_size}")
+        elif self.period is not None:
+            parts.append(f'period="{self.period}", index_column="{self.index_column}"')
+        parts.append(")")
         if self._agg_func:
             func_name = getattr(self._agg_func, '__name__', 'func')
             parts.append(f".agg({func_name})")
