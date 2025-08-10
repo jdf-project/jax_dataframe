@@ -1,0 +1,23 @@
+[project]
+name = "jdf"
+version = "0.1.0"
+description = "Traceable and Portable DataFrames for C++ Integration"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "jax>=0.4.0",
+    "jaxlib>=0.4.0",
+    "numpy>=1.24.0",
+    "polars>=1.0.0",
+    "pandas>=2.0.0",
+    "networkx>=3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
