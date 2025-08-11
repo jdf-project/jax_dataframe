@@ -1,8 +1,8 @@
 # JDF - JAX DataFrames
 
-**Production-Ready DataFrame → C++ Compilation for Quantitative Finance**
+**Production-Ready DataFrame → C++ Compilation
 
-JDF (JAX DataFrames) is a high-performance DataFrame library that compiles Python operations to optimized C++ code. Designed for quantitative research and high-frequency trading, it follows KDB+'s design philosophy while leveraging JAX's compilation infrastructure to generate production-ready native code.
+JDF (JAX DataFrames) is a high-performance DataFrame library that compiles Python operations to optimized C++ code. Designed for quantitative research, it follows KDB+'s design philosophy while leveraging JAX's compilation infrastructure to generate production-ready native code.
 
 ## Table of Contents
 
@@ -49,7 +49,6 @@ stable_hlo = df.get_stable_hlo()  # → Optimized native code
 - Quants write complex DataFrame operations in Python
 - JDF compiles these to optimized C++ for production systems
 - No manual translation, no performance loss
-- Microsecond-level latency for HFT systems
 
 ## Quick Start
 
