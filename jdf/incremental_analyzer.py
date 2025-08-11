@@ -22,6 +22,12 @@ class IncrementalPattern(Enum):
     MAX = "max"
     COUNT = "count"
     PRODUCT = "product"
+    FIRST = "first"
+    LAST = "last"
+    NULL_COUNT = "null_count"
+    ARG_MIN = "arg_min"
+    ARG_MAX = "arg_max"
+    N_UNIQUE = "n_unique"
     CUSTOM = "custom"
     NOT_INCREMENTABLE = "not_incrementable"
 
@@ -137,6 +143,30 @@ class RollingIncrementalAnalyzer:
             # Check for variance/std pattern
             if self._is_variance_pattern(return_expr):
                 return IncrementalPattern.VARIANCE
+            
+            # Check for count pattern (non-null count)
+            if self._is_count_pattern(return_expr):
+                return IncrementalPattern.COUNT
+            
+            # Check for first/last patterns
+            if self._is_first_pattern(return_expr):
+                return IncrementalPattern.FIRST
+            if self._is_last_pattern(return_expr):
+                return IncrementalPattern.LAST
+            
+            # Check for null count pattern
+            if self._is_null_count_pattern(return_expr):
+                return IncrementalPattern.NULL_COUNT
+            
+            # Check for arg min/max patterns
+            if self._is_arg_min_pattern(return_expr):
+                return IncrementalPattern.ARG_MIN
+            if self._is_arg_max_pattern(return_expr):
+                return IncrementalPattern.ARG_MAX
+            
+            # Check for n_unique pattern
+            if self._is_n_unique_pattern(return_expr):
+                return IncrementalPattern.N_UNIQUE
         
         # Check for multi-line patterns
         if self._has_cumulative_loop(func_def):
@@ -235,8 +265,16 @@ class RollingIncrementalAnalyzer:
         """Check if node represents a product pattern."""
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Attribute):
-                if node.func.attr in ['prod', 'product']:
+                if node.func.attr in ['prod', 'product', 'nanprod']:
                     return True
+        
+        # Wrapped in array: jnp.array([jnp.nanprod(x)])
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_product_pattern(node.args[0].elts[0])
+        
         return False
     
     def _is_variance_pattern(self, node: ast.AST) -> bool:
@@ -256,6 +294,170 @@ class RollingIncrementalAnalyzer:
         
         return False
 
+    def _is_count_pattern(self, node: ast.AST) -> bool:
+        """Check if node represents counting non-null values."""
+        # jnp.sum(~jnp.isnan(x)) - count non-NaN
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'sum':
+                if node.args and isinstance(node.args[0], ast.UnaryOp):
+                    if isinstance(node.args[0].op, ast.Invert):  # ~ operator
+                        # Check if it's ~jnp.isnan(x)
+                        operand = node.args[0].operand
+                        if isinstance(operand, ast.Call):
+                            if isinstance(operand.func, ast.Attribute):
+                                if operand.func.attr in ['isnan', 'isnull']:
+                                    return True
+        
+        # len(x[~jnp.isnan(x)]) - another count pattern
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == 'len':
+                if node.args and isinstance(node.args[0], ast.Subscript):
+                    # Check for x[~jnp.isnan(x)]
+                    return True
+        
+        # Wrapped in array
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_count_pattern(node.args[0].elts[0])
+        
+        return False
+    
+    def _is_first_pattern(self, node: ast.AST) -> bool:
+        """Check if node represents getting the first element."""
+        # Direct index: x[0]
+        if isinstance(node, ast.Subscript):
+            if isinstance(node.slice, ast.Constant) and node.slice.value == 0:
+                return True
+        
+        # Conditional: x[0] if len(x) > 0 else nan
+        if isinstance(node, ast.IfExp):
+            # Check if body is x[0]
+            if isinstance(node.body, ast.Subscript):
+                if isinstance(node.body.slice, ast.Constant) and node.body.slice.value == 0:
+                    return True
+        
+        # Array with first element: jnp.array([x[0]])
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_first_pattern(node.args[0].elts[0])
+        
+        return False
+    
+    def _is_last_pattern(self, node: ast.AST) -> bool:
+        """Check if node represents getting the last element."""
+        # Direct index: x[-1]
+        if isinstance(node, ast.Subscript):
+            if isinstance(node.slice, (ast.UnaryOp, ast.Constant)):
+                # Check for -1
+                if isinstance(node.slice, ast.UnaryOp):
+                    if isinstance(node.slice.op, ast.USub) and isinstance(node.slice.operand, ast.Constant):
+                        if node.slice.operand.value == 1:
+                            return True
+                elif isinstance(node.slice, ast.Constant) and node.slice.value == -1:
+                    return True
+        
+        # Conditional: x[-1] if len(x) > 0 else nan
+        if isinstance(node, ast.IfExp):
+            # Check if body is x[-1]
+            if isinstance(node.body, ast.Subscript):
+                if isinstance(node.body.slice, ast.UnaryOp):
+                    if isinstance(node.body.slice.op, ast.USub) and isinstance(node.body.slice.operand, ast.Constant):
+                        if node.body.slice.operand.value == 1:
+                            return True
+        
+        # Array with last element: jnp.array([x[-1]])
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_last_pattern(node.args[0].elts[0])
+        
+        return False
+    
+    def _is_null_count_pattern(self, node: ast.AST) -> bool:
+        """Check if node counts null/nan values."""
+        # jnp.sum(jnp.isnan(x)) or similar
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute):
+                if node.func.attr in ['sum', 'count_nonzero']:
+                    # Check if argument is isnan/isnull call
+                    if node.args and isinstance(node.args[0], ast.Call):
+                        if isinstance(node.args[0].func, ast.Attribute):
+                            if node.args[0].func.attr in ['isnan', 'isnull']:
+                                return True
+        
+        # Wrapped in array
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_null_count_pattern(node.args[0].elts[0])
+        
+        return False
+    
+    def _is_arg_min_pattern(self, node: ast.AST) -> bool:
+        """Check if node represents argmin pattern."""
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute):
+                if node.func.attr in ['argmin', 'nanargmin']:
+                    return True
+        
+        # Wrapped in array
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_arg_min_pattern(node.args[0].elts[0])
+        
+        return False
+    
+    def _is_arg_max_pattern(self, node: ast.AST) -> bool:
+        """Check if node represents argmax pattern."""
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute):
+                if node.func.attr in ['argmax', 'nanargmax']:
+                    return True
+        
+        # Wrapped in array
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_arg_max_pattern(node.args[0].elts[0])
+        
+        return False
+    
+    def _is_n_unique_pattern(self, node: ast.AST) -> bool:
+        """Check if node counts unique values."""
+        # len(jnp.unique(x)) or jnp.unique(x).size
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == 'len':
+                if node.args and isinstance(node.args[0], ast.Call):
+                    if isinstance(node.args[0].func, ast.Attribute):
+                        if node.args[0].func.attr == 'unique':
+                            return True
+        
+        # jnp.unique(x).size
+        if isinstance(node, ast.Attribute):
+            if node.attr == 'size':
+                if isinstance(node.value, ast.Call):
+                    if isinstance(node.value.func, ast.Attribute):
+                        if node.value.func.attr == 'unique':
+                            return True
+        
+        # Wrapped in array
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'array':
+                if node.args and isinstance(node.args[0], ast.List):
+                    if node.args[0].elts and len(node.args[0].elts) == 1:
+                        return self._is_n_unique_pattern(node.args[0].elts[0])
+        
+        return False
+    
     def _is_simple_argument(self, call_node: ast.Call) -> bool:
         """Check if the call has a simple argument (just a variable, not complex expressions)."""
         if not call_node.args:
@@ -388,6 +590,76 @@ class RollingIncrementalAnalyzer:
                 remove_func=None,  # Welford's doesn't support removal efficiently
                 finalize_func=finalize_variance,
                 state_size=3
+            )
+        
+        elif pattern == IncrementalPattern.FIRST:
+            # Track first element in window - needs circular buffer
+            return IncrementalStrategy(
+                pattern=pattern,
+                init_func=lambda: (jnp.array(jnp.nan), jnp.array(0)),  # (first_value, seen_count)
+                update_func=lambda state, x: (
+                    jnp.where(state[1] == 0, x, state[0]),  # Set first value on first element
+                    state[1] + 1
+                ),
+                remove_func=None,  # Needs full window buffer for proper removal
+                finalize_func=lambda state: state[0],
+                state_size=2
+            )
+        
+        elif pattern == IncrementalPattern.LAST:
+            # Simply track the last value
+            return IncrementalStrategy(
+                pattern=pattern,
+                init_func=lambda: jnp.array(jnp.nan),
+                update_func=lambda state, x: x,  # Always update to latest
+                remove_func=None,  # Can't remove without buffer
+                finalize_func=lambda state: state,
+                state_size=1
+            )
+        
+        elif pattern == IncrementalPattern.NULL_COUNT:
+            # Count NaN values
+            return IncrementalStrategy(
+                pattern=pattern,
+                init_func=lambda: jnp.array(0, dtype=jnp.int32),
+                update_func=lambda state, x: state + jnp.isnan(x).astype(jnp.int32),
+                remove_func=lambda state, x: state - jnp.isnan(x).astype(jnp.int32),
+                finalize_func=lambda state: state,
+                state_size=1
+            )
+        
+        elif pattern == IncrementalPattern.ARG_MIN:
+            # Track position of minimum - needs more complex state
+            return IncrementalStrategy(
+                pattern=pattern,
+                init_func=lambda: (jnp.array(jnp.inf), jnp.array(-1)),  # (min_val, min_idx)
+                update_func=lambda state, x: state,  # Placeholder - needs window buffer
+                remove_func=None,
+                finalize_func=lambda state: state[1],
+                state_size=2
+            )
+        
+        elif pattern == IncrementalPattern.ARG_MAX:
+            # Track position of maximum - needs more complex state
+            return IncrementalStrategy(
+                pattern=pattern,
+                init_func=lambda: (jnp.array(-jnp.inf), jnp.array(-1)),  # (max_val, max_idx)
+                update_func=lambda state, x: state,  # Placeholder - needs window buffer
+                remove_func=None,
+                finalize_func=lambda state: state[1],
+                state_size=2
+            )
+        
+        elif pattern == IncrementalPattern.N_UNIQUE:
+            # Count unique values - needs hash table simulation
+            # For JAX, this is complex and needs fixed-size representation
+            return IncrementalStrategy(
+                pattern=pattern,
+                init_func=lambda: jnp.zeros(100),  # Placeholder - needs proper hash table
+                update_func=lambda state, x: state,  # Placeholder
+                remove_func=None,
+                finalize_func=lambda state: jnp.sum(state > 0),
+                state_size=100  # Max unique values to track
             )
         
         else:

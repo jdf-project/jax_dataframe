@@ -607,6 +607,10 @@ class XLACompiler:
         if not streaming_analysis['optimizable']:
             return "// No streaming optimizations available\n"
         
+        # Use the new streaming compiler
+        from jdf.streaming_compiler import get_streaming_compiler, StreamingPattern
+        compiler = get_streaming_compiler()
+        
         hlo_parts = ["// Streaming-Optimized Operations for C++ Runtime"]
         hlo_parts.append("// These functions maintain state for O(n) rolling windows")
         hlo_parts.append("")
@@ -618,23 +622,36 @@ class XLACompiler:
             
             func_name = f"{pattern}_streaming_{i}"
             
-            if pattern == "sum":
-                hlo_parts.append(self._generate_sum_streaming_hlo(func_name, window_size))
-            elif pattern == "mean":
-                hlo_parts.append(self._generate_mean_streaming_hlo(func_name, window_size))
-            elif pattern == "max":
-                hlo_parts.append(self._generate_max_streaming_hlo(func_name, window_size))
-            elif pattern == "min":
-                hlo_parts.append(self._generate_min_streaming_hlo(func_name, window_size))
-            else:
-                hlo_parts.append(f"// Pattern '{pattern}' streaming optimization not yet implemented")
+            try:
+                # Map IncrementalPattern to StreamingPattern
+                streaming_pattern = StreamingPattern(pattern)
+                
+                # Generate StableHLO using JAX compilation
+                hlo_code = compiler.generate_stable_hlo(
+                    streaming_pattern, 
+                    window_size, 
+                    func_name
+                )
+                hlo_parts.append(hlo_code)
+            except (ValueError, KeyError):
+                # Fallback to manual generation for patterns not yet in StreamingCompiler
+                if pattern == "sum":
+                    hlo_parts.append(self._generate_sum_streaming_hlo(func_name, window_size))
+                elif pattern == "mean":
+                    hlo_parts.append(self._generate_mean_streaming_hlo(func_name, window_size))
+                elif pattern == "max":
+                    hlo_parts.append(self._generate_max_streaming_hlo(func_name, window_size))
+                elif pattern == "min":
+                    hlo_parts.append(self._generate_min_streaming_hlo(func_name, window_size))
+                else:
+                    hlo_parts.append(f"// Pattern '{pattern}' streaming optimization not yet implemented")
             
             hlo_parts.append("")
         
         hlo_parts.append("// Usage in C++:")
         hlo_parts.append("// 1. Call *_init() once to initialize state")  
         hlo_parts.append("// 2. Call *_update() on each new data point")
-        hlo_parts.append("// 3. Call *_remove() when values exit the window")
+        hlo_parts.append("// 3. Call *_remove() when values exit the window (if supported)")
         hlo_parts.append("// 4. Call *_finalize() to get current result")
         hlo_parts.append("")
         

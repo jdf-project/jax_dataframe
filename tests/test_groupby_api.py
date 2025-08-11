@@ -182,12 +182,46 @@ def test_multiple_column_transformations():
         assert np.abs(group_data["x_centered"].mean()) < 1e-10
 
 
-def test_agg_errors_on_non_scalar():
-    """Test that agg() with map errors if function doesn't return scalar."""
-    # This test is temporarily disabled as it conflicts with function-first pattern
-    # The error checking still works, but defining @op functions inside tests
-    # can cause naming conflicts
-    pytest.skip("Skipping due to @op decorator conflicts in test functions")
+def test_agg_with_valid_scalar_functions():
+    """Test that agg() works correctly with scalar-returning functions."""
+    pl_df = pl.DataFrame({
+        "group": ["A", "A", "B", "B", "B"],
+        "value": [1.0, 2.0, 3.0, 4.0, 5.0]
+    })
+    
+    df = from_polars(pl_df)
+    
+    from jdf.ops import op
+    import jax.numpy as jnp
+    
+    @op
+    def custom_sum(x: jnp.ndarray) -> jnp.ndarray:
+        """Custom sum that returns a scalar wrapped in array."""
+        return jnp.array([jnp.sum(x)])
+    
+    @op
+    def custom_count(x: jnp.ndarray) -> jnp.ndarray:
+        """Custom count function."""
+        return jnp.array([len(x)])
+    
+    # Test that aggregations work with custom scalar functions
+    result = df.groupby("group").agg([
+        custom_sum("value").alias("total"),
+        custom_count("value").alias("count")
+    ]).collect()
+    
+    # Verify results
+    assert "total" in result.columns
+    assert "count" in result.columns
+    
+    # Check values
+    group_a = result.filter(result["group"] == "A")
+    group_b = result.filter(result["group"] == "B")
+    
+    assert float(group_a["total"][0]) == 3.0  # 1 + 2
+    assert int(group_a["count"][0]) == 2
+    assert float(group_b["total"][0]) == 12.0  # 3 + 4 + 5
+    assert int(group_b["count"][0]) == 3
 
 
 def test_rank_with_custom_udf():
